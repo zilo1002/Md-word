@@ -132,6 +132,7 @@
       </div>
       <div style="margin-top: 20px;">
         <button class="btn-download" id="btnDownload">下载 Word 文档 (.docx)</button>
+        <button class="btn-download" id="btnShare" style="display:none; margin-top: 12px; background: linear-gradient(135deg, #6c5ce7 0%, #5a4bd1 100%);">分享 / 保存到文件</button>
       </div>
     </div>
   </div>
@@ -612,22 +613,56 @@ btnConvert.addEventListener("click", async function() {
   btnConvert.disabled = false;
   btnConvert.textContent = "开始转换";
 });
-document.getElementById("btnDownload").addEventListener("click", function() {
-  if (!docBlob || docBlob.size === 0) { alert("文档还没生成好，请先点「开始转换」"); return; }
-  const blob = new Blob([docBlob], { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
-  const url = URL.createObjectURL(blob);
+const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+function getDocFile() {
+  const fileName = originalFileName + "♡.docx";
+  return { name: fileName, blob: new Blob([docBlob], { type: DOCX_MIME }) };
+}
+function triggerDownload(href, fileName) {
   const a = document.createElement("a");
-  a.href = url;
-  a.download = originalFileName + "♡.docx";
+  a.href = href;
+  a.download = fileName;
+  a.rel = "noopener";
   a.style.display = "none";
   document.body.appendChild(a);
   a.click();
-  // 手机浏览器（尤其安卓）是异步下载的，点完立刻回收链接会下载到空文件，所以延迟一分钟再回收
-  setTimeout(function() {
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-  }, 60000);
+  setTimeout(function() { if (a.parentNode) a.parentNode.removeChild(a); }, 60000);
+}
+const isMobile = /Android|iPhone|iPad|iPod|HarmonyOS|Mobile/i.test(navigator.userAgent);
+document.getElementById("btnDownload").addEventListener("click", function() {
+  if (!docBlob || docBlob.size === 0) { alert("文档还没生成好，请先点「开始转换」"); return; }
+  const f = getDocFile();
+  if (isMobile) {
+    // 安卓浏览器的下载器会在另一个进程里重新读取链接，读不到 blob: 链接，结果就是空文件。
+    // 手机上改用 data: 链接，把文件内容直接放进链接里。
+    const reader = new FileReader();
+    reader.onload = function() { triggerDownload(reader.result, f.name); };
+    reader.onerror = function() { alert("生成下载链接失败，请试试「分享 / 保存到文件」"); };
+    reader.readAsDataURL(f.blob);
+  } else {
+    const url = URL.createObjectURL(f.blob);
+    triggerDownload(url, f.name);
+    setTimeout(function() { URL.revokeObjectURL(url); }, 60000);
+  }
 });
+(function setupShare() {
+  const btnShare = document.getElementById("btnShare");
+  if (!btnShare) return;
+  let canShareFiles = false;
+  try {
+    canShareFiles = !!(navigator.canShare && navigator.share && navigator.canShare({ files: [new File(["x"], "t.docx", { type: DOCX_MIME })] }));
+  } catch (e) { canShareFiles = false; }
+  if (!canShareFiles) return;
+  btnShare.style.display = "block";
+  btnShare.addEventListener("click", function() {
+    if (!docBlob || docBlob.size === 0) { alert("文档还没生成好，请先点「开始转换」"); return; }
+    const f = getDocFile();
+    const file = new File([f.blob], f.name, { type: DOCX_MIME });
+    navigator.share({ files: [file], title: f.name }).catch(function(err) {
+      if (err && err.name !== "AbortError") alert("分享失败：" + err.message);
+    });
+  });
+})();
 </script>
 </body>
 </html>
