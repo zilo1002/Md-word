@@ -462,35 +462,65 @@ async function tokenToDocx(token) {
     });
   }
   if (token.type === "blockquote") {
-    const quoteParagraphs = [];
-    const items = token.tokens || [];
-    for (let i = 0; i < items.length; i++) {
-      const nodes = await tokenToDocx(items[i]);
-      if (Array.isArray(nodes)) {
-        for (let j = 0; j < nodes.length; j++) {
-          const n = nodes[j];
-          if (n instanceof docx.Paragraph) {
-            n.properties = n.properties || {};
-            n.properties.indent = { left: 720 };
-            n.properties.shading = { fill: "F8F9FA" };
-            quoteParagraphs.push(n);
-          }
-        }
-      }
-    }
-    return quoteParagraphs;
+    return blockquoteToParagraphs(token.tokens || [], 1);
   }
   if (token.type === "list") {
-    const items = token.items || [];
-    return items.map(function(item) {
-      return new docx.Paragraph({ children: inlineToRuns(item.tokens || [], fc.body), bullet: { level: 0 }, spacing: { after: 60 } });
-    });
+    return listToParagraphs(token, 0);
   }
   if (token.type === "hr") {
     return new docx.Paragraph({ border: { bottom: { color: "CCCCCC", space: 1, style: docx.BorderStyle.SINGLE, size: 6 } }, spacing: { before: 200, after: 200 } });
   }
   if (token.type === "space") return null;
   return null;
+}
+function blockquoteToParagraphs(tokens, depth) {
+  const fc = getFontColors();
+  const out = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t.type === "space") continue;
+    if (t.type === "blockquote") { Array.prototype.push.apply(out, blockquoteToParagraphs(t.tokens || [], depth + 1)); continue; }
+    const inline = (t.tokens && t.type !== "list") ? t.tokens : [{ type: "text", text: t.text || t.raw || "" }];
+    out.push(new docx.Paragraph({
+      children: inlineToRuns(inline, fc.body),
+      indent: { left: 720 * depth },
+      shading: { type: docx.ShadingType.CLEAR, fill: "F8F9FA" },
+      border: { left: { color: "BFBFBF", space: 8, style: docx.BorderStyle.SINGLE, size: 12 } },
+      spacing: { after: 80 }
+    }));
+  }
+  return out;
+}
+function listToParagraphs(listToken, level) {
+  const fc = getFontColors();
+  const out = [];
+  const items = listToken.items || [];
+  const start = (typeof listToken.start === "number") ? listToken.start : 1;
+  const lvl = Math.min(level, 8);
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    const inline = [];
+    const nested = [];
+    const sub = item.tokens || [];
+    for (let k = 0; k < sub.length; k++) {
+      const t = sub[k];
+      if (t.type === "list") nested.push(t);
+      else if (t.type === "text" || t.type === "paragraph") {
+        if (inline.length) inline.push({ type: "text", text: " " });
+        Array.prototype.push.apply(inline, t.tokens || [{ type: "text", text: t.text || "" }]);
+      }
+    }
+    const runs = inlineToRuns(inline, fc.body);
+    if (item.task) runs.unshift(new docx.TextRun({ text: item.checked ? "\u2611 " : "\u2610 ", font: { name: "Calibri" }, size: 22, color: fc.body }));
+    if (listToken.ordered) {
+      runs.unshift(new docx.TextRun({ text: (start + i) + ". ", font: { name: "Calibri" }, size: 22, color: fc.body }));
+      out.push(new docx.Paragraph({ children: runs, indent: { left: 360 + 360 * lvl, hanging: 360 }, spacing: { after: 60 } }));
+    } else {
+      out.push(new docx.Paragraph({ children: runs, bullet: { level: lvl }, spacing: { after: 60 } }));
+    }
+    for (let n = 0; n < nested.length; n++) Array.prototype.push.apply(out, listToParagraphs(nested[n], level + 1));
+  }
+  return out;
 }
 function inlineToRuns(tokens, defaultColor) {
   const runs = [];
@@ -583,15 +613,20 @@ btnConvert.addEventListener("click", async function() {
   btnConvert.textContent = "开始转换";
 });
 document.getElementById("btnDownload").addEventListener("click", function() {
-  if (!docBlob) return;
-  const url = URL.createObjectURL(docBlob);
+  if (!docBlob || docBlob.size === 0) { alert("文档还没生成好，请先点「开始转换」"); return; }
+  const blob = new Blob([docBlob], { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
+  const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
   a.download = originalFileName + "♡.docx";
+  a.style.display = "none";
   document.body.appendChild(a);
   a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  // 手机浏览器（尤其安卓）是异步下载的，点完立刻回收链接会下载到空文件，所以延迟一分钟再回收
+  setTimeout(function() {
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }, 60000);
 });
 </script>
 </body>
